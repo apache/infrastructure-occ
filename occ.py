@@ -27,6 +27,7 @@ import os
 import getpass
 import asyncio
 import sys
+import signal
 
 print = asfpy.syslog.Printer(stdout=True, identity="occ")
 
@@ -70,7 +71,7 @@ async def run_as(username=getpass.getuser(), args=()):
     try:
         process = subprocess.Popen(
             args, preexec_fn=change_user(user_uid, user_gid), cwd=os.getcwd(), env=env, stdout=subprocess.PIPE, 
-            stderr=subprocess.STDOUT, universal_newlines=True
+            stderr=subprocess.STDOUT, universal_newlines=True, start_new_session=True
         )
         stdout_data, stderr_data = process.communicate(timeout=180)
         if stdout_data:
@@ -83,6 +84,11 @@ async def run_as(username=getpass.getuser(), args=()):
         raise CommandException("Got permission denied while trying to run '%s'" % args[0], 13)
     except subprocess.TimeoutExpired:
         print("Execution timed out")
+        # communicate() leaves the command running on timeout; kill its whole
+        # process group (a script's children too) so it can't overlap with
+        # the next triggered run
+        os.killpg(process.pid, signal.SIGKILL)
+        process.communicate()
         raise CommandException("Subprocess error - execution of command timed out", 2)
     except subprocess.SubprocessError:
         print("Subprocess error - likely could not change to user %s" % username)
